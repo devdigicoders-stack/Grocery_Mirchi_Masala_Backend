@@ -114,7 +114,7 @@ export const getItemById = async (req, res) => {
  */
 export const createItem = async (req, res) => {
   try {
-    const { name, unit, category, referencePrice, status } = req.body
+    const { name, unit, category, packSize, specifications, referencePrice, status } = req.body
 
     if (!name || !name.trim()) {
       return res.status(400).json({ success: false, message: 'Item name is required' })
@@ -138,7 +138,9 @@ export const createItem = async (req, res) => {
     const item = await Item.create({
       name: trimmedName,
       unit: unit.trim(),
-      category: category && category.trim() ? category.trim() : 'Grains & Cereals',
+      category: category && category.trim() ? category.trim() : 'General Grocery',
+      packSize: packSize ? String(packSize).trim() : '',
+      specifications: specifications ? String(specifications).trim() : '',
       referencePrice: Number(referencePrice) || 0,
       status: status || 'Active',
       isActive: status !== 'Inactive'
@@ -166,7 +168,7 @@ export const updateItem = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Grocery item not found' })
     }
 
-    const { name, unit, category, referencePrice, status } = req.body
+    const { name, unit, category, packSize, specifications, referencePrice, status } = req.body
 
     if (name && name.trim()) {
       const trimmedName = name.trim()
@@ -186,6 +188,8 @@ export const updateItem = async (req, res) => {
 
     if (unit) item.unit = unit.trim()
     if (category) item.category = category.trim()
+    if (packSize !== undefined) item.packSize = String(packSize).trim()
+    if (specifications !== undefined) item.specifications = String(specifications).trim()
     if (referencePrice !== undefined) item.referencePrice = Number(referencePrice) || 0
     if (status) {
       item.status = status

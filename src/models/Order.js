@@ -9,6 +9,18 @@ const orderItemSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  category: {
+    type: String,
+    default: ''
+  },
+  packSize: {
+    type: String,
+    default: ''
+  },
+  specifications: {
+    type: String,
+    default: ''
+  },
   quantity: {
     type: Number,
     required: true

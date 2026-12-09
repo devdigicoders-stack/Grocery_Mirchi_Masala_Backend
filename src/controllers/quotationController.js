@@ -77,6 +77,10 @@ export const getComparisonMatrix = async (req, res) => {
           id: it._id || `item-${idx}`,
           name: it.name,
           unit: it.unit,
+          category: it.category || '',
+          packSize: it.packSize || '',
+          specifications: it.specifications || '',
+          referencePrice: it.referencePrice || 0,
           qty: `${it.quantity} ${it.unit}`,
           quantity: it.quantity,
           rates: {},
@@ -123,6 +127,10 @@ export const getComparisonMatrix = async (req, res) => {
         id: demandItem._id || `item-${idx}`,
         name: demandItem.name,
         unit: demandItem.unit,
+        category: demandItem.category || '',
+        packSize: demandItem.packSize || '',
+        specifications: demandItem.specifications || '',
+        referencePrice: demandItem.referencePrice || 0,
         qty: `${demandItem.quantity} ${demandItem.unit}`,
         quantity: demandItem.quantity,
         rates: {}, // vendorId -> { rate, formatted, rank }
@@ -252,13 +260,23 @@ export const submitQuotation = async (req, res) => {
     // Filter valid quoted items
     const validQuotedItems = quotedItems
       .filter((it) => it.name && Number(it.rate) > 0)
-      .map((it) => ({
-        itemId: it.itemId || null,
-        name: it.name.trim(),
-        unit: it.unit || 'KG',
-        quantity: Number(it.quantity) || 1,
-        rate: Number(it.rate)
-      }))
+      .map((it) => {
+        const dItem = (demand.items || []).find(
+          (di) =>
+            (it.itemId && di.itemId && di.itemId.toString() === it.itemId.toString()) ||
+            (di.name && it.name && di.name.trim().toLowerCase() === it.name.trim().toLowerCase())
+        )
+        return {
+          itemId: it.itemId || dItem?.itemId || null,
+          name: it.name.trim(),
+          unit: it.unit || dItem?.unit || 'KG',
+          category: it.category || dItem?.category || '',
+          packSize: it.packSize || dItem?.packSize || '',
+          specifications: it.specifications || dItem?.specifications || '',
+          quantity: Number(it.quantity) || 1,
+          rate: Number(it.rate)
+        }
+      })
 
     if (validQuotedItems.length === 0) {
       return res.status(400).json({

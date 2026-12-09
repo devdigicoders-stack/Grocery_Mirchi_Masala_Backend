@@ -7,6 +7,7 @@ import {
   getDemandSubmissions,
   sendVendorReminder,
   sendBulkReminder,
+  updateDemandBidTime,
   closeDemandBidding,
   deleteDemand
 } from '../controllers/demandController.js'
@@ -29,6 +30,7 @@ router.delete('/:id', protectAdmin, deleteDemand)
 router.get('/:id/submissions', protectAdmin, getDemandSubmissions)
 router.post('/:id/remind/:vendorId', protectAdmin, sendVendorReminder)
 router.post('/:id/remind-all', protectAdmin, sendBulkReminder)
+router.put('/:id/bid-time', protectAdmin, updateDemandBidTime)
 router.put('/:id/close', protectAdmin, closeDemandBidding)
 
 export default router

@@ -1,4 +1,5 @@
 import Demand from '../models/Demand.js'
+import Item from '../models/Item.js'
 import Quotation from '../models/Quotation.js'
 import Vendor from '../models/Vendor.js'
 import EmailLog from '../models/EmailLog.js'
@@ -131,15 +132,27 @@ export const createDemand = async (req, res) => {
     await Demand.updateMany({ status: 'Active' }, { status: 'Bidding_Closed' })
 
     const publishedAt = new Date()
-    const hours = Number(durationHours) || 48
+    const hours = Number(durationHours) > 0 ? Number(durationHours) : 48
     const deadlineAt = new Date(publishedAt.getTime() + hours * 60 * 60 * 1000)
 
-    const formattedItems = validItems.map((item) => ({
-      itemId: item.itemId || null,
-      name: item.name.trim(),
-      unit: item.unit || 'KG',
-      quantity: Number(item.quantity)
-    }))
+    // Look up master items to enrich any missing item details
+    const itemIds = validItems.map((i) => i.itemId).filter(Boolean)
+    const masterItems = itemIds.length > 0 ? await Item.find({ _id: { $in: itemIds } }).lean() : []
+    const masterMap = new Map(masterItems.map((m) => [String(m._id), m]))
+
+    const formattedItems = validItems.map((item) => {
+      const master = item.itemId ? masterMap.get(String(item.itemId)) : null
+      return {
+        itemId: item.itemId || null,
+        name: item.name.trim(),
+        unit: item.unit || master?.unit || 'KG',
+        category: (item.category || master?.category || '').trim(),
+        packSize: (item.packSize || master?.packSize || '').trim(),
+        specifications: (item.specifications || master?.specifications || '').trim(),
+        referencePrice: Number(item.referencePrice ?? master?.referencePrice ?? 0) || 0,
+        quantity: Number(item.quantity)
+      }
+    })
 
     const newDemand = await Demand.create({
       demandCode,
@@ -215,7 +228,7 @@ export const createDemand = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: `Demand ${demandCode} published successfully with 48-Hour Live Bidding window!`,
+      message: `Demand ${demandCode} published successfully with ${hours}-Hour Live Bidding window!`,
       data: newDemand
     })
   } catch (error) {
@@ -382,6 +395,109 @@ export const sendBulkReminder = async (req, res) => {
     res.json({
       success: true,
       message: `48h Bidding reminder sent to all ${pendingVendors.length} pending vendors via WhatsApp & Email!`
+    })
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message })
+  }
+}
+
+/**
+ * @desc    Update bidding time / deadline for a demand
+ * @route   PUT /api/demands/:id/bid-time
+ * @access  Private (Admin)
+ */
+export const updateDemandBidTime = async (req, res) => {
+  try {
+    const demand = await Demand.findById(req.params.id)
+    if (!demand) {
+      return res.status(404).json({ success: false, message: 'Demand not found' })
+    }
+
+    if (demand.status === 'Allocated' || demand.status === 'Completed' || demand.status === 'Cancelled') {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot update bid time for a demand that is already ${demand.status}`
+      })
+    }
+
+    const { durationHours, extendHours, deadlineAt: rawDeadlineAt } = req.body
+    const now = new Date()
+    let newDeadline = null
+    let updatedDurationHours = demand.durationHours || 48
+
+    if (rawDeadlineAt) {
+      newDeadline = new Date(rawDeadlineAt)
+      if (isNaN(newDeadline.getTime())) {
+        return res.status(400).json({ success: false, message: 'Invalid deadline date/time provided' })
+      }
+      const totalHrs = (newDeadline.getTime() - new Date(demand.publishedAt || now).getTime()) / (1000 * 60 * 60)
+      updatedDurationHours = Math.max(1, Math.round(totalHrs))
+    } else if (extendHours !== undefined && extendHours !== null && extendHours !== '') {
+      const addHrs = Number(extendHours)
+      if (isNaN(addHrs) || addHrs === 0) {
+        return res.status(400).json({ success: false, message: 'Please provide valid hours to extend/adjust' })
+      }
+      const baseTime = new Date(demand.deadlineAt) > now ? new Date(demand.deadlineAt) : now
+      newDeadline = new Date(baseTime.getTime() + addHrs * 60 * 60 * 1000)
+      updatedDurationHours = Math.max(1, Math.round((newDeadline.getTime() - new Date(demand.publishedAt || now).getTime()) / (1000 * 60 * 60)))
+    } else if (durationHours !== undefined && durationHours !== null && durationHours !== '') {
+      const hrs = Number(durationHours)
+      if (isNaN(hrs) || hrs <= 0) {
+        return res.status(400).json({ success: false, message: 'Duration hours must be greater than 0' })
+      }
+      newDeadline = new Date(now.getTime() + hrs * 60 * 60 * 1000)
+      updatedDurationHours = hrs
+    } else {
+      return res.status(400).json({ success: false, message: 'Please provide durationHours, extendHours, or deadlineAt' })
+    }
+
+    if (newDeadline <= now) {
+      return res.status(400).json({
+        success: false,
+        message: 'New bidding deadline must be in the future'
+      })
+    }
+
+    demand.deadlineAt = newDeadline
+    demand.durationHours = updatedDurationHours
+    if (demand.status === 'Bidding_Closed') {
+      // Reactivate this demand and close any other active demands
+      await Demand.updateMany({ _id: { $ne: demand._id }, status: 'Active' }, { status: 'Bidding_Closed' })
+      demand.status = 'Active'
+    }
+
+    await demand.save()
+
+    // Broadcast real-time update to all connected Vendor Apps and Admin
+    try {
+      broadcastRealtimeEvent('DEMAND_TIME_UPDATED', {
+        demandId: demand._id,
+        demandCode: demand.demandCode,
+        deadlineAt: demand.deadlineAt,
+        durationHours: demand.durationHours,
+        status: demand.status
+      })
+    } catch (sseErr) {
+      console.warn('Real-time broadcast warning:', sseErr.message)
+    }
+
+    // Notify active vendors about updated bid deadline
+    sendPushToAllVendors({
+      title: `⏰ Bid Time Updated: ${demand.demandCode}`,
+      body: `Bidding deadline updated to ${newDeadline.toLocaleString('en-IN')}. Submit or update your quote before closing!`,
+      data: {
+        demandId: String(demand._id),
+        demandCode: demand.demandCode,
+        deadlineAt: demand.deadlineAt.toISOString()
+      },
+      type: 'bidding_reminder',
+      sentByAdminId: req.admin?._id
+    }).catch(() => null)
+
+    res.json({
+      success: true,
+      message: `Bidding deadline for ${demand.demandCode} updated successfully!`,
+      data: demand
     })
   } catch (error) {
     res.status(500).json({ success: false, message: error.message })

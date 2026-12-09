@@ -638,11 +638,28 @@ export const submitVendorQuotation = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Bidding deadline has expired' })
     }
 
+    // Enrich quotedItems with item details from demand.items
+    const enrichedQuotedItems = quotedItems.map((it) => {
+      const dItem = (demand.items || []).find(
+        (di) =>
+          (it.itemId && di.itemId && di.itemId.toString() === it.itemId.toString()) ||
+          (di.name && it.name && di.name.trim().toLowerCase() === it.name.trim().toLowerCase())
+      )
+      return {
+        itemId: it.itemId || dItem?.itemId || null,
+        name: (it.name || dItem?.name || '').trim(),
+        unit: it.unit || dItem?.unit || 'KG',
+        category: it.category || dItem?.category || '',
+        packSize: it.packSize || dItem?.packSize || '',
+        specifications: it.specifications || dItem?.specifications || '',
+        quantity: Number(it.quantity) || dItem?.quantity || 1,
+        rate: Number(it.rate) || 0
+      }
+    })
+
     // Compute total quote amount
-    const totalQuoteAmount = quotedItems.reduce((sum, item) => {
-      const rate = Number(item.rate) || 0
-      const qty = Number(item.quantity) || 0
-      return sum + (rate * qty)
+    const totalQuoteAmount = enrichedQuotedItems.reduce((sum, item) => {
+      return sum + (item.rate * item.quantity)
     }, 0)
 
     // Check if vendor already has a quotation for this demand (update or create)
@@ -650,7 +667,7 @@ export const submitVendorQuotation = async (req, res) => {
 
     if (quotation) {
       // Update existing quotation
-      quotation.quotedItems = quotedItems
+      quotation.quotedItems = enrichedQuotedItems
       quotation.totalQuoteAmount = totalQuoteAmount
       quotation.submittedAt = new Date()
       await quotation.save()
@@ -662,7 +679,7 @@ export const submitVendorQuotation = async (req, res) => {
         vendorId: req.vendor._id,
         vendorEmail: req.vendor.email,
         vendorName: req.vendor.name,
-        quotedItems,
+        quotedItems: enrichedQuotedItems,
         totalQuoteAmount,
         submittedAt: new Date()
       })

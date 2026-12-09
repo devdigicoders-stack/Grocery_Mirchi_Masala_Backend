@@ -13,6 +13,22 @@ const demandItemSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  category: {
+    type: String,
+    default: ''
+  },
+  packSize: {
+    type: String,
+    default: ''
+  },
+  specifications: {
+    type: String,
+    default: ''
+  },
+  referencePrice: {
+    type: Number,
+    default: 0
+  },
   quantity: {
     type: Number,
     required: true
